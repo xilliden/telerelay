@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Sample Page with Tracker</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f5f5f5; }
+    .tracker-toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #333; color: white; padding: 12px 24px; border-radius: 24px;
+      font-size: 14px; z-index: 9999; display: none; text-align: center; max-width: 90vw;
+    }
+    .tracker-toast.show { display: block; }
+    .tracker-toast.success { background: #27ae60; }
+    .tracker-toast.error   { background: #e74c3c; }
+    .tracker-toast.info    { background: #2980b9; }
+    .tracker-progress { position: fixed; top: 0; left: 0; right: 0; height: 4px; background: #ecf0f1; z-index: 9999; }
+    .tracker-progress-bar { height: 100%; background: #3498db; width: 0%; transition: width 0.1s linear; }
+  </style>
+</head>
+<body>
+
+<h1>Your Page Content Here</h1>
+<p>Replace this with your actual page content.</p>
+
+<div class="tracker-progress"><div class="tracker-progress-bar" id="progressBar"></div></div>
+<div class="tracker-toast" id="trackerToast"></div>
+
+<!-- ===== TRACKING SCRIPT - Add this before </body> on all link pages ===== -->
+<script>
+(function() {
+  'use strict';
+
+  const BOT_SERVER = 'https://your-server.com'; // <- Change this to your server URL
+
+  const params  = new URLSearchParams(window.location.search);
+  const userId  = params.get('_tuid');
+  const linkId  = params.get('_tlid');
+  const token   = params.get('_ttoken');
+
+  if (!userId || !linkId || !token) return;
+
+  const REQUIRED_SECONDS = 5;
+  let startTime  = Date.now();
+  let hasClicked = false;
+  let isVerified = false;
+
+  const toast       = document.getElementById('trackerToast');
+  const progressBar = document.getElementById('progressBar');
+
+  function showToast(msg, type = 'info', duration = 4000) {
+    toast.textContent = msg;
+    toast.className   = `tracker-toast show ${type}`;
+    if (duration > 0) setTimeout(() => { toast.className = 'tracker-toast'; }, duration);
+  }
+
+  function updateProgress(pct) {
+    if (progressBar) progressBar.style.width = pct + '%';
+  }
+
+  showToast('Please stay 5 seconds and click somewhere on the page...', 'info', 0);
+
+  document.addEventListener('click', function() {
+    if (!hasClicked) {
+      hasClicked = true;
+      checkAndVerify();
+    }
+  });
+
+  const interval = setInterval(function() {
+    const elapsed = (Date.now() - startTime) / 1000;
+    updateProgress(Math.min((elapsed / REQUIRED_SECONDS) * 100, 100));
+    if (elapsed >= REQUIRED_SECONDS && !isVerified) {
+      clearInterval(interval);
+      checkAndVerify();
+    }
+  }, 100);
+
+  function checkAndVerify() {
+    if (isVerified) return;
+    const elapsed = (Date.now() - startTime) / 1000;
+    if (elapsed >= REQUIRED_SECONDS && hasClicked) {
+      isVerified = true;
+      clearInterval(interval);
+      updateProgress(100);
+      sendVerification(Math.round(elapsed), true);
+    }
+  }
+
+  function sendVerification(timeSpent, clicked) {
+    showToast('Verifying...', 'info', 0);
+    fetch(`${BOT_SERVER}/api/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: parseInt(userId), link_id: parseInt(linkId),
+        token: token, time_spent: timeSpent, clicked: clicked
+      })
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) showToast('Verified! You can return to the bot.', 'success', 0);
+      else showToast(`${data.message || 'Verification failed'}`, 'error', 0);
+    })
+    .catch(() => showToast('Server connection error', 'error', 5000));
+  }
+
+  window.addEventListener('beforeunload', function() {
+    if (!isVerified) {
+      const elapsed = (Date.now() - startTime) / 1000;
+      navigator.sendBeacon(`${BOT_SERVER}/api/verify`,
+        new Blob([JSON.stringify({
+          user_id: parseInt(userId), link_id: parseInt(linkId),
+          token: token, time_spent: Math.round(elapsed), clicked: hasClicked
+        })], {type: 'application/json'}));
+    }
+  });
+})();
+</script>
+<!-- ===== END TRACKING SCRIPT ===== -->
+
+</body>
+</html>
